@@ -10,9 +10,11 @@
     "test:local": "node scripts/run.js local",
     "test:testing": "node scripts/run.js testing",
     "hallazgos": "node scripts/run.js production hallazgos",
-    "watch": "node scripts/schedule.js production"
+    "watch": "node scripts/schedule.js production",
+    "dashboard": "node scripts/dashboard.js production"
   },
   "dependencies": {
+    "chart.js": "^4.4.1",
     "dotenv": "^16.6.1",
     "mongodb": "^6.10.0",
     "newman": "^6.2.1",

@@ -1,5 +1,7 @@
 # liferpg-qa · Monitoreo activo de la API de Life-RPG
 
+> 📄 **Para entender y defender el proyecto:** [docs/EXPLICACION.md](docs/EXPLICACION.md) (qué se hizo, cómo funciona, por qué esos módulos, SLI/SLO, hallazgos y crítica).
+
 Pruebas automatizadas de la API de **Life-RPG** con **Postman + Newman**. Corren **contra producción cada 3 minutos** (`node-cron`) con un **usuario QA dedicado** y guardan cada corrida en MongoDB Atlas (`liferpg_qa`). De esos registros salen los SLI de los niveles de servicio.
 
 - **Monitoreo activo:** el runner consulta la API por iniciativa propia y de forma programada, sin esperar a que un usuario reporte la falla.
@@ -45,6 +47,7 @@ Variables de `.env` (ver `.env.example`):
 | `npm run test:local` / `test:testing` | Una corrida contra DEV o QA |
 | `npm run hallazgos` | Corre a mano las pruebas de los defectos conocidos (ver abajo) |
 | `npm run setup:qa` | Prepara al usuario QA (idempotente) |
+| `npm run dashboard` | Dashboard de niveles de servicio en http://localhost:4000 |
 
 Códigos de salida: `0` todo pasó · `1` alguna prueba falló · `2` no se pudo guardar en MongoDB (queda en `reports/`) · `3` ya había otra corrida en curso.
 
@@ -111,6 +114,22 @@ db.test_results.aggregate([
 - Las corridas solo ocurren si **la compu está encendida y despierta**. En Windows: conectada al cargador; Panel de control › Opciones de energía › "Al cerrar la tapa: No hacer nada" y "Suspender: Nunca" con corriente. Deja abierta la terminal de `npm run watch`.
 - Un hueco en el historial significa **"sin medición"**, no "caída". En el SLA se declara como ventana sin medición.
 - GitHub Actions no sirve para esto: lo más seguido que puede programarse es cada 5 min, y en horas de carga se retrasa.
+
+## Dashboard de niveles de servicio
+
+```bash
+npm run dashboard     # abre http://localhost:4000
+```
+
+Lee `liferpg_qa` (solo corridas `esquema: 2`, `tipo: monitoreo`, producción) y muestra, para el periodo elegido (1 h, 24 h, 7 días o 30 días):
+
+- **SLI vs SLO con semáforo:** disponibilidad (≥ 99 %), éxito de peticiones (≥ 99 %), tiempo de respuesta en menos de 3 s (≥ 95 %), tasa de errores (≤ 1 %), pruebas funcionales aprobadas (≥ 99 %) e integridad de datos (0 incidentes). Las fórmulas están en `scripts/sli.js`.
+- **Presupuesto de errores:** 100 % − SLO de disponibilidad sobre los minutos medidos; muestra lo consumido y lo que queda.
+- **Tendencia por hora:** porcentaje de éxito, y tiempo promedio y p95 contra el umbral de 3 s.
+- **Por módulo** y **últimas fallas**, con su `traceId` para buscarlas en el log.
+- **Niveles de servicio acordados:** fórmula, significado y campo del log de donde sale cada SLI.
+
+Se refresca solo cada minuto. Chart.js se sirve desde `node_modules`, así que no depende de internet para dibujar.
 
 ## Hallazgos conocidos (plan de mejora)
 

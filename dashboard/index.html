@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Life-RPG · Niveles de servicio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="/chart.js"></script>
+<style>
+  :root {
+    --tinta:#1e1b4b; --fondo:#eef0f8; --tarjeta:#ffffff; --linea:#dfe2ef; --suave:#5b6078;
+    --ok:#0e9f6e; --okf:#e3f6ee; --alerta:#d98e04; --alertaf:#fdf2dc; --mal:#d93a3a; --malf:#fde8e8; --acento:#6d5bd0;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 "Outfit", system-ui, "Segoe UI", sans-serif; background:var(--fondo); color:var(--tinta); }
+  .marco { max-width:1280px; margin:24px auto; background:var(--fondo); padding:0 24px 40px; }
+  header { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-end; justify-content:space-between; padding:8px 0 18px; }
+  header h1 { margin:0; font-size:28px; font-weight:700; letter-spacing:-.01em; }
+  header p { margin:4px 0 0; color:var(--suave); }
+  .periodo { display:flex; background:var(--tarjeta); border:1px solid var(--linea); border-radius:10px; padding:4px; }
+  .periodo button { font:inherit; font-size:14px; border:0; background:transparent; color:var(--suave); padding:6px 14px; border-radius:7px; cursor:pointer; }
+  .periodo button[aria-pressed="true"] { background:var(--tinta); color:#fff; }
+  .periodo button:focus-visible { outline:2px solid var(--acento); outline-offset:2px; }
+
+  .estado { display:flex; flex-wrap:wrap; gap:8px 22px; align-items:center; background:var(--tarjeta); border:1px solid var(--linea); border-radius:12px; padding:12px 18px; font-size:14px; color:var(--suave); }
+  .estado b { color:var(--tinta); font-weight:600; }
+  .punto { width:10px; height:10px; border-radius:50%; display:inline-block; margin-right:6px; vertical-align:middle; }
+
+  .kpis { display:grid; grid-template-columns:repeat(6, 1fr); gap:14px; margin-top:16px; }
+  @media (max-width:1100px) { .kpis { grid-template-columns:repeat(3, 1fr); } }
+  @media (max-width:640px) { .kpis { grid-template-columns:1fr 1fr; } }
+  .kpi { background:var(--tarjeta); border:1px solid var(--linea); border-radius:12px; padding:16px; text-align:center; display:flex; flex-direction:column; align-items:center; }
+  .kpi h3 { margin:0 0 8px; font-size:15px; font-weight:600; }
+  .kpi .valor { white-space:nowrap; font-size:28px; font-weight:700; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .kpi .meta { font-size:13px; color:var(--suave); margin-top:4px; }
+  .kpi .sello { margin-top:10px; font-size:12px; font-weight:600; padding:3px 10px; border-radius:20px; }
+  .ok .valor { color:var(--ok); } .alerta .valor { color:var(--alerta); } .mal .valor { color:var(--mal); } .na .valor { color:var(--suave); }
+  .sello.ok { background:var(--okf); color:var(--ok); } .sello.alerta { background:var(--alertaf); color:var(--alerta); } .sello.mal { background:var(--malf); color:var(--mal); } .sello.na { background:#eef0f3; color:var(--suave); }
+  .gauge { position:relative; width:140px; height:74px; margin:2px 0 6px; }
+  .gauge canvas { position:absolute; inset:0; }
+  .kpi .nogauge { height:74px; display:flex; align-items:center; justify-content:center; font-size:13px; color:var(--suave); margin:2px 0 6px; }
+
+  /* Presupuesto de errores como barra de vida (HP) */
+  .vida { margin-top:16px; background:var(--tinta); color:#fff; border-radius:14px; padding:18px 22px; display:grid; grid-template-columns:auto 1fr auto; gap:18px; align-items:center; }
+  .vida h2 { margin:0; font-size:17px; font-weight:600; }
+  .vida p { margin:2px 0 0; font-size:13px; color:#c7c9e6; max-width:46ch; }
+  .barra { height:26px; background:#35316b; border-radius:8px; overflow:hidden; position:relative; }
+  .barra > div { height:100%; border-radius:8px; transition:width .6s ease; }
+  .barra span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:600; }
+  .vida .cifra { text-align:right; font-size:14px; color:#c7c9e6; }
+  .vida .cifra b { display:block; font-size:24px; color:#fff; }
+  @media (max-width:800px) { .vida { grid-template-columns:1fr; } .vida .cifra { text-align:left; } }
+
+  .fila { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+  @media (max-width:900px) { .fila { grid-template-columns:1fr; } }
+  .panel { background:var(--tarjeta); border:1px solid var(--linea); border-radius:12px; padding:16px 18px; }
+  .panel h2 { margin:0 0 2px; font-size:17px; font-weight:600; }
+  .panel .ayuda { margin:0 0 10px; font-size:13px; color:var(--suave); }
+  .lienzo { position:relative; height:260px; }
+
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 8px; border-bottom:1px solid var(--linea); vertical-align:top; }
+  th { color:var(--suave); font-weight:500; font-size:13px; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+  code { font-family:inherit; font-size:13px; background:#f1f2f8; padding:1px 6px; border-radius:5px; }
+  .vacio { color:var(--ok); font-weight:500; padding:10px 0; }
+  .error { display:none; background:var(--malf); color:var(--mal); padding:12px 16px; border-radius:10px; margin-bottom:12px; }
+  details summary { cursor:pointer; font-weight:600; font-size:17px; }
+  @media (prefers-reduced-motion: reduce) { .barra > div { transition:none; } }
+</style>
+</head>
+<body>
+<div class="marco">
+  <header>
+    <div>
+      <h1>Niveles de servicio de Life-RPG</h1>
+      <p>Pruebas automáticas contra producción cada 3 minutos. Cada tarjeta compara el SLI medido con su SLO.</p>
+    </div>
+    <div class="periodo" role="group" aria-label="Periodo">
+      <button data-h="1" aria-pressed="false">1 h</button>
+      <button data-h="24" aria-pressed="true">24 h</button>
+      <button data-h="168" aria-pressed="false">7 días</button>
+      <button data-h="720" aria-pressed="false">30 días</button>
+    </div>
+  </header>
+
+  <div class="error" id="error" role="alert"></div>
+  <div class="estado" id="estado">Cargando datos de liferpg_qa…</div>
+
+  <section class="kpis" id="kpis" aria-label="SLI contra SLO"></section>
+
+  <section class="vida" aria-label="Presupuesto de errores">
+    <div>
+      <h2>Presupuesto de errores</h2>
+      <p>Minutos de caída que todavía se permiten (100 % − SLO de disponibilidad). Si baja de la mitad, se congelan los cambios nuevos.</p>
+    </div>
+    <div class="barra"><div id="vidaBarra"></div><span id="vidaTexto"></span></div>
+    <div class="cifra" id="vidaCifra"></div>
+  </section>
+
+  <div class="fila">
+    <section class="panel">
+      <h2>Peticiones por hora</h2>
+      <p class="ayuda">Aprobadas contra fallidas en cada hora del periodo.</p>
+      <div class="lienzo"><canvas id="gPeticiones"></canvas></div>
+    </section>
+    <section class="panel">
+      <h2>Éxito por módulo</h2>
+      <p class="ayuda">Porcentaje de peticiones aprobadas; la línea punteada es el SLO de 99 %.</p>
+      <div class="lienzo"><canvas id="gModulos"></canvas></div>
+    </section>
+  </div>
+
+  <div class="fila">
+    <section class="panel">
+      <h2>Tiempo de respuesta</h2>
+      <p class="ayuda">Promedio y p95 por hora, contra el umbral de 3 s.</p>
+      <div class="lienzo"><canvas id="gTiempo"></canvas></div>
+    </section>
+    <section class="panel">
+      <h2>Detalle por módulo</h2>
+      <p class="ayuda">De dónde salen las fallas y qué tan rápido responde cada módulo.</p>
+      <table id="tModulos"></table>
+    </section>
+  </div>
+
+  <section class="panel" style="margin-top:16px">
+    <h2>Últimas fallas</h2>
+    <p class="ayuda">Con su traza (traceId) para buscarlas en test_results.</p>
+    <table id="tFallas"></table>
+  </section>
+
+  <section class="panel" style="margin-top:16px">
+    <details>
+      <summary>Cómo se mide cada SLI</summary>
+      <table id="tAcuerdos" style="margin-top:10px"></table>
+    </details>
+  </section>
+</div>
+
+<script>
+let horas = 24;
+const graficas = {};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fecha = (iso) => new Date(iso).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
+const color = { ok: '#0e9f6e', alerta: '#d98e04', mal: '#d93a3a', na: '#9aa0b5', acento: '#6d5bd0', tinta: '#1e1b4b' };
+const coloresModulo = ['#6d5bd0', '#0e9f6e', '#e0699a', '#d98e04', '#2f80ed', '#14b8a6'];
+Chart.defaults.font.family = 'Outfit, system-ui, sans-serif';
+Chart.defaults.color = '#5b6078';
+
+function estadoDe(s) {
+  if (s.cumple == null) return ['na', 'Sin datos'];
+  if (!s.cumple) return ['mal', 'No cumple'];
+  if (s.unidad === '%' && Math.abs(s.valor - s.meta) < 0.5) return ['alerta', 'Al límite'];
+  return ['ok', 'Cumple'];
+}
+const valorTexto = (s) => s.valor == null ? '—' : s.unidad === '%' ? s.valor.toFixed(2) + ' %' : String(s.valor);
+const metaTexto = (s) => 'SLO ' + (s.tipo === 'min' ? '≥ ' : '≤ ') + s.meta + (s.unidad === '%' ? ' %' : ' ' + s.unidad);
+
+function grafica(id, config) {
+  graficas[id]?.destroy();
+  graficas[id] = new Chart($(id), { ...config, options: { maintainAspectRatio: false, ...config.options } });
+}
+
+function pintar(d) {
+  const p = d.periodo, u = p.ultimaCorrida;
+  const vivo = u && u.passed;
+  $('estado').innerHTML = `
+    <span><i class="punto" style="background:${u ? (vivo ? color.ok : color.mal) : color.na}"></i>Última corrida <b>${u ? (vivo ? 'sin fallas' : 'con fallas') : 'sin datos'}</b>${u ? ' (' + esc(u.ejecutor) + ', servidor ' + esc(u.entornoServidor) + ')' : ''}</span>
+    <span>Corridas <b>${p.corridas}</b>, ${p.corridasOk} sin fallas</span>
+    <span>Peticiones <b>${p.peticiones.toLocaleString('es-MX')}</b></span>
+    <span>Medido de <b>${p.desde ? fecha(p.desde) : '—'}</b> a <b>${p.hasta ? fecha(p.hasta) : '—'}</b></span>
+    <span>Actualizado <b>${new Date(d.generado).toLocaleTimeString('es-MX', { timeStyle: 'short' })}</b></span>`;
+
+  $('kpis').innerHTML = d.slis.map((s, i) => {
+    const [c, t] = estadoDe(s);
+    const gauge = s.unidad === '%' ? `<div class="gauge"><canvas id="gg${i}" width="140" height="74"></canvas></div>` : '<div class="nogauge">incidentes en el periodo</div>';
+    return `<article class="kpi ${c}"><h3>${esc(s.nombre)}</h3>${gauge}
+      <div class="valor">${valorTexto(s)}</div><div class="meta">${metaTexto(s)}</div>
+      <span class="sello ${c}">${t}</span></article>`;
+  }).join('');
+  d.slis.forEach((s, i) => {
+    if (s.unidad !== '%' || s.valor == null) return;
+    graficas['gg' + i]?.destroy();
+    graficas['gg' + i] = new Chart($('gg' + i), {
+      type: 'doughnut',
+      data: { datasets: [{ data: [s.valor, Math.max(0, 100 - s.valor)], backgroundColor: [color[estadoDe(s)[0]], '#e7e9f3'], borderWidth: 0 }] },
+      options: { responsive: false, rotation: -90, circumference: 180, cutout: '74%', plugins: { legend: { display: false }, tooltip: { enabled: false } }, animation: false },
+    });
+  });
+
+  const b = d.presupuesto, resto = Math.max(0, Math.min(100, b.restantePct ?? 0));
+  $('vidaBarra').style.width = resto + '%';
+  $('vidaBarra').style.background = resto > 50 ? color.ok : resto > 0 ? color.alerta : color.mal;
+  $('vidaTexto').textContent = b.totalMin == null ? 'Sin datos' : resto.toFixed(1) + ' % disponible';
+  $('vidaCifra').innerHTML = b.totalMin == null ? '' : `<b>${b.restanteMin} min</b>quedan de ${b.totalMin} min · usados ${b.consumidoMin} min`;
+
+  const etiquetas = d.tendencia.map((t) => new Date(t.hora).toLocaleString('es-MX', { day: '2-digit', hour: '2-digit' }));
+  grafica('gPeticiones', {
+    type: 'bar',
+    data: { labels: etiquetas, datasets: [
+      { label: 'Aprobadas', data: d.tendencia.map((t) => t.ok), backgroundColor: color.ok, borderRadius: 4, stack: 'a' },
+      { label: 'Fallidas', data: d.tendencia.map((t) => t.fallidas), backgroundColor: color.mal, borderRadius: 4, stack: 'a' },
+    ] },
+    options: { plugins: { legend: { position: 'top', align: 'start' } }, scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true } } },
+  });
+
+  grafica('gModulos', {
+    type: 'bar',
+    data: { labels: d.modulos.map((m) => m.modulo), datasets: [
+      { label: 'Éxito (%)', data: d.modulos.map((m) => m.exito), backgroundColor: d.modulos.map((m, i) => coloresModulo[i % coloresModulo.length]), borderRadius: 6 },
+      { type: 'line', label: 'SLO 99 %', data: d.modulos.map(() => 99), borderColor: color.mal, borderDash: [6, 4], pointRadius: 0, borderWidth: 2 },
+    ] },
+    options: { plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } }, y: { min: Math.max(0, Math.floor(Math.min(90, ...d.modulos.map((m) => m.exito ?? 100)) / 5) * 5), max: 100 } } },
+  });
+
+  grafica('gTiempo', {
+    type: 'line',
+    data: { labels: etiquetas, datasets: [
+      { label: 'Promedio (ms)', data: d.tendencia.map((t) => t.promedioMs), borderColor: color.acento, backgroundColor: 'rgba(109,91,208,.12)', fill: true, tension: .3 },
+      { label: 'p95 (ms)', data: d.tendencia.map((t) => t.p95Ms), borderColor: color.alerta, tension: .3 },
+      { label: 'Umbral 3 s', data: etiquetas.map(() => 3000), borderColor: color.mal, borderDash: [6, 4], pointRadius: 0 },
+    ] },
+    options: { plugins: { legend: { position: 'top', align: 'start' } }, scales: { x: { grid: { display: false } }, y: { beginAtZero: true } } },
+  });
+
+  $('tModulos').innerHTML = '<tr><th>Módulo</th><th class="n">Peticiones</th><th class="n">Fallidas</th><th class="n">Éxito</th><th class="n">Promedio</th><th class="n">p95</th></tr>' +
+    d.modulos.map((m, i) => `<tr><td><i class="punto" style="background:${coloresModulo[i % coloresModulo.length]}"></i><b>${esc(m.modulo)}</b></td>
+      <td class="n">${m.peticiones}</td><td class="n">${m.fallidas}</td>
+      <td class="n"><span class="sello ${m.exito >= 99 ? 'ok' : 'mal'}" style="padding:2px 8px;border-radius:20px;font-size:12px;font-weight:600">${m.exito?.toFixed(2) ?? '—'} %</span></td>
+      <td class="n">${m.promedioMs ?? '—'} ms</td><td class="n">${m.p95Ms ?? '—'} ms</td></tr>`).join('');
+
+  $('tFallas').innerHTML = d.ultimasFallas.length
+    ? '<tr><th>Cuándo</th><th>Módulo</th><th>Acción</th><th class="n">Código</th><th>Traza</th><th>Qué pasó</th></tr>' +
+      d.ultimasFallas.map((f) => `<tr><td>${fecha(f.timestamp)}</td><td>${esc(f.modulo)}</td><td>${esc(f.accion)}</td><td class="n">${f.codigo ?? '—'}</td><td><code>${esc(f.traceId)}</code></td><td>${esc(f.detalle)}</td></tr>`).join('')
+    : '<tr><td class="vacio">No hubo fallas en este periodo.</td></tr>';
+
+  $('tAcuerdos').innerHTML = '<tr><th>SLI</th><th>SLO</th><th>Fórmula</th><th>Qué significa</th><th>Campo del log</th></tr>' +
+    d.slis.map((s) => `<tr><td><b>${esc(s.nombre)}</b></td><td>${metaTexto(s).replace('SLO ', '')}</td><td><code>${esc(s.formula)}</code></td><td>${esc(s.detalle)}</td><td><code>${esc(s.fuente)}</code></td></tr>`).join('') +
+    '<tr><td colspan="5" style="color:var(--suave);font-size:13px">Medición: monitoreo activo cada 3 min con Postman y Newman contra producción, usando el usuario QA. Exclusiones: el calentamiento de Render (plan gratuito) y los minutos en que el equipo que corre las pruebas estuvo apagado.</td></tr>';
+}
+
+async function cargar() {
+  try {
+    const r = await fetch('/api/sli?horas=' + horas);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+    $('error').style.display = 'none';
+    pintar(d);
+  } catch (e) {
+    $('error').style.display = 'block';
+    $('error').textContent = 'No se pudo leer liferpg_qa: ' + e.message + '. Revisa QA_MONGODB_URI en .env y que la terminal del dashboard siga abierta.';
+  }
+}
+document.querySelectorAll('.periodo button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.periodo button').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+  b.setAttribute('aria-pressed', 'true');
+  horas = Number(b.dataset.h);
+  cargar();
+}));
+cargar();
+setInterval(cargar, 60_000);
+</script>
+</body>
+</html>
