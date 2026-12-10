@@ -1,6 +1,7 @@
 {
   "info": {
-    "name": "Life-RPG · Pruebas críticas",
+    "name": "Life-RPG · pruebas automatizadas (v2)",
+    "description": "Monitoreo activo de la API de Life-RPG. Cada carpeta es \"capa · módulo\". Orden = flujo de un día de uso: revisar el servidor, entrar con la cuenta, ver la mascota, marcar el hábito, registrar el ánimo, escribir y borrar en el diario, crear y borrar una recompensa, y comprobar que todo cuadra. Solo escribe con el usuario QA y deja todo como estaba.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -9,275 +10,1137 @@
       "script": {
         "type": "text/javascript",
         "exec": [
-          "const token = pm.variables.get('authToken');",
-          "if (token && !pm.request.headers.has('Authorization')) {",
-          "  pm.request.headers.add({ key: 'Authorization', value: 'Bearer ' + token });",
-          "}"
+          "// Identidad y traza de cada petición (lo agrega la colección, no cada request).",
+          "// - Con authToken (producción): Authorization: Bearer <token de Firebase del usuario QA>.",
+          "// - Sin token (solo entorno local): x-user-id del usuario de prueba.",
+          "// - Las peticiones con el encabezado X-QA-Anonimo no llevan sesión a propósito.",
+          "const anonimo = pm.request.headers.has('X-QA-Anonimo');",
+          "if (anonimo) pm.request.headers.remove('X-QA-Anonimo');",
+          "if (!anonimo && !pm.request.headers.has('Authorization')) {",
+          "  const token = pm.variables.get('authToken');",
+          "  const devId = pm.variables.get('testUserId');",
+          "  if (token) pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + token });",
+          "  else if (devId) pm.request.headers.upsert({ key: 'x-user-id', value: devId });",
+          "}",
+          "// Traza: runId + número de petición. run.js lo guarda como traceId en el log.",
+          "const n = Number(pm.collectionVariables.get('seq') || 0) + 1;",
+          "pm.collectionVariables.set('seq', n);",
+          "pm.request.headers.upsert({ key: 'X-Request-Id', value: (pm.variables.get('runId') || 'manual') + '-' + String(n).padStart(2, '0') });"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Ninguna respuesta debe ser un error del servidor (5xx): eso cuenta en el SLI de errores.",
+          "pm.test('sin error del servidor (5xx)', () => pm.expect(pm.response.code).to.be.below(500));"
         ]
       }
     }
   ],
+  "variable": [],
   "item": [
     {
-      "name": "Estado · GET /estado",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/estado"
-      },
-      "event": [
+      "name": "Salud · Servidor",
+      "description": "Disponibilidad: ¿la API y su base de datos responden? Alimenta el SLI de disponibilidad.",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('status 200', () => pm.response.to.have.status(200));",
-              "pm.test('status ok', () => pm.expect(pm.response.json().status).to.eql('ok'));",
-              "pm.test('base de datos ok', () => pm.expect(pm.response.json().database).to.eql('ok'));",
-              "pm.test('responde en menos de 3s', () => pm.expect(pm.response.responseTime).to.be.below(3000));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Estado · alias GET /health",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/health"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('status 200', () => pm.response.to.have.status(200));",
-              "pm.test('database ok', () => pm.expect(pm.response.json().database).to.eql('ok'));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Contrato · ruta inexistente devuelve 404",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/no-existe"
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('status 404', () => pm.response.to.have.status(404));",
-              "pm.test('code NOT_FOUND', () => pm.expect(pm.response.json().code).to.eql('NOT_FOUND'));",
-              "pm.test('trae mensaje error', () => pm.expect(pm.response.json().error).to.be.a('string'));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Contrato · JSON inválido devuelve 400",
-      "request": {
-        "method": "POST",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{ esto no es json"
+          "name": "Estado de la API",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/estado",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "estado"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('status ok', () => pm.expect(j.status).to.eql('ok'));",
+                  "pm.test('base de datos ok', () => pm.expect(j.database).to.eql('ok'));",
+                  "// Evidencia de que se probó el entorno correcto (lo responde el propio servidor)",
+                  "const esperado = pm.variables.get('entornoEsperado');",
+                  "if (esperado) pm.test('el servidor está en ' + esperado, () => pm.expect(j.environment).to.eql(esperado));",
+                  "pm.collectionVariables.set('serverEnv', j.environment || '');"
+                ]
+              }
+            }
+          ]
         },
-        "url": "{{baseUrl}}/health"
-      },
-      "event": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('status 400', () => pm.response.to.have.status(400));",
-              "pm.test('code BAD_REQUEST', () => pm.expect(pm.response.json().code).to.eql('BAD_REQUEST'));"
-            ]
-          }
+          "name": "Alias de salud",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('base de datos ok', () => pm.expect(pm.response.json().database).to.eql('ok'));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "Auth · Bearer inválido devuelve 401",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer token-invalido"
-          }
-        ],
-        "url": "{{baseUrl}}/animo/hoy"
-      },
-      "event": [
+      "name": "Contrato · Servidor",
+      "description": "La API responde a los errores con el formato prometido { error, code }.",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"status 401\", () => pm.response.to.have.status(401));",
-              "pm.test(\"code UNAUTHORIZED\", () => pm.expect(pm.response.json().code).to.eql(\"UNAUTHORIZED\"));"
-            ]
-          }
+          "name": "Ruta inexistente responde 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/no-existe",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "no-existe"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));",
+                  "const j = pm.response.json();",
+                  "pm.test('code NOT_FOUND', () => pm.expect(j.code).to.eql('NOT_FOUND'));",
+                  "pm.test('trae mensaje de error', () => pm.expect(j.error).to.be.a('string'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "JSON mal formado responde 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"roto\": "
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('code BAD_REQUEST', () => pm.expect(pm.response.json().code).to.eql('BAD_REQUEST'));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "M00 · GET /usuarios/me/cuenta",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "x-user-id",
-            "value": "{{testUserId}}"
-          }
-        ],
-        "url": "{{baseUrl}}/usuarios/me/cuenta"
-      },
-      "event": [
+      "name": "Seguridad · M00",
+      "description": "Sin una sesión válida no se entra a los datos de nadie.",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"es el usuario de prueba\", () => pm.expect(pm.response.json().email).to.eql(pm.variables.get(\"testUserEmail\")));"
-            ]
-          }
+          "name": "Token inválido responde 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer token-invalido"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/animo/hoy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "animo",
+                "hoy"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('code UNAUTHORIZED', () => pm.expect(pm.response.json().code).to.eql('UNAUTHORIZED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Suplantar con x-user-id sin token se rechaza en producción",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-QA-Anonimo",
+                "value": "1"
+              },
+              {
+                "key": "x-user-id",
+                "value": "6b0356a060aaa347e384ceb7"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/usuarios/me/cuenta",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "usuarios",
+                "me",
+                "cuenta"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// x-user-id solo existe para desarrollo. En producción debe rechazarse; si no, cualquiera",
+                  "// podría entrar a la cuenta de otro sabiendo su id.",
+                  "if (pm.collectionVariables.get('serverEnv') === 'production') {",
+                  "  pm.test('status 401 en producción', () => pm.response.to.have.status(401));",
+                  "} else {",
+                  "  pm.test.skip('solo aplica cuando el servidor está en producción', () => {});",
+                  "}"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "M02 · GET /habitos/hoy",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "x-user-id",
-            "value": "{{testUserId}}"
-          }
-        ],
-        "url": "{{baseUrl}}/habitos/hoy"
-      },
-      "event": [
+      "name": "Funcional · M00",
+      "description": "Cuenta del usuario QA.",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"es lista\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
-            ]
-          }
+          "name": "Consultar la cuenta del usuario QA",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/usuarios/me/cuenta",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "usuarios",
+                "me",
+                "cuenta"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "const qa = String(pm.variables.get('qaEmail') || '').toLowerCase();",
+                  "pm.test('es la cuenta del usuario QA', () => pm.expect(String(j.email).toLowerCase()).to.eql(qa));",
+                  "pm.test('la cuenta tiene nombre', () => pm.expect(j.firstName).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "M03 · GET /misiones activas",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "x-user-id",
-            "value": "{{testUserId}}"
-          }
-        ],
-        "url": "{{baseUrl}}/misiones?estado=activa"
-      },
-      "event": [
+      "name": "Funcional · M01",
+      "description": "Estado de la mascota y los puntos antes de las acciones (línea base de la corrida).",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"es lista\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
-            ]
-          }
+          "name": "Mascota antes de las acciones",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tamagotchi",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tamagotchi"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('trae xp y nivel', () => { pm.expect(j.xp).to.be.a('number'); pm.expect(j.level).to.be.at.least(1); });",
+                  "pm.collectionVariables.set('xpInicial', j.xp);",
+                  "pm.collectionVariables.set('xpGanada', 0);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Puntos antes de las acciones",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/usuarios/me/puntos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "usuarios",
+                "me",
+                "puntos"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('trae los tres tipos de puntos', () => ['cultura', 'fisico', 'enfoque'].forEach((k) => pm.expect(j[k]).to.be.a('number')));",
+                  "pm.collectionVariables.set('puntosInicial', JSON.stringify(j));",
+                  "pm.collectionVariables.set('puntosGanados', JSON.stringify({ cultura: 0, fisico: 0, enfoque: 0 }));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "M04 · GET /tienda/articulos",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "x-user-id",
-            "value": "{{testUserId}}"
-          }
-        ],
-        "url": "{{baseUrl}}/tienda/articulos"
-      },
-      "event": [
+      "name": "Funcional · M02",
+      "description": "Hábitos: el check-in suma XP una sola vez al día. Usa el hábito \"[QA] Hábito monitor\" (npm run setup:qa).",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"es lista\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
-            ]
-          }
+          "name": "Hábitos de hoy incluyen el hábito QA",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/habitos/hoy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos",
+                "hoy"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "const h = Array.isArray(j) ? j.find((x) => x.name === '[QA] Hábito monitor') : null;",
+                  "pm.test('existe el hábito QA (si falla: npm run setup:qa)', () => pm.expect(h, 'hábito QA').to.be.an('object'));",
+                  "if (h) {",
+                  "  pm.collectionVariables.set('habitoId', h.id);",
+                  "  pm.collectionVariables.set('habitoReward', h.reward);",
+                  "  pm.collectionVariables.set('habitoPuntos', h.pointType);",
+                  "  pm.collectionVariables.set('habitoHecho', h.done ? 'si' : 'no');",
+                  "} else {",
+                  "  postman.setNextRequest('Registrar el ánimo del día');",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Marcar el hábito QA (check-in)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/habitos/{{habitoId}}/checkin",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos",
+                "{{habitoId}}",
+                "checkin"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const reward = Number(pm.collectionVariables.get('habitoReward'));",
+                  "// Regla de negocio: el hábito paga XP una sola vez al día.",
+                  "// Primera corrida del día → 201 y suma la recompensa. Las demás → 409 y no suma nada",
+                  "// (la integridad del final comprueba que la XP no cambió).",
+                  "pm.test('201 (primero del día) o 409 (ya marcado hoy)', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) {",
+                  "  pm.test('suma la XP del hábito', () => pm.expect(j.xpChange).to.eql(reward));",
+                  "  pm.test('el hábito queda hecho', () => pm.expect(j.habit && j.habit.done).to.eql(true));",
+                  "  pm.collectionVariables.set('xpGanada', Number(pm.collectionVariables.get('xpGanada')) + j.xpChange);",
+                  "  const g = JSON.parse(pm.collectionVariables.get('puntosGanados'));",
+                  "  g[pm.collectionVariables.get('habitoPuntos')] += j.pointsChange;",
+                  "  pm.collectionVariables.set('puntosGanados', JSON.stringify(g));",
+                  "} else if (pm.response.code === 409) {",
+                  "  // Hoy el backend responde CONFLICT en vez de ALREADY_CHECKED_IN (hallazgo H7)",
+                  "  pm.test('rechaza el segundo check-in con un código de conflicto', () => pm.expect(j.code).to.be.oneOf(['ALREADY_CHECKED_IN', 'CONFLICT']));",
+                  "}"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "M04 · GET /inventario",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "x-user-id",
-            "value": "{{testUserId}}"
-          }
-        ],
-        "url": "{{baseUrl}}/inventario"
-      },
-      "event": [
+      "name": "Funcional · M06",
+      "description": "Estado de ánimo: un registro por día; volver a registrar lo actualiza sin dar XP otra vez.",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
-              "pm.test(\"trae rewards, consumables y clothing\", () => pm.expect(pm.response.json()).to.have.all.keys(\"rewards\",\"consumables\",\"clothing\"));"
-            ]
-          }
+          "name": "Registrar el ánimo del día",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/animo",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "animo"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mood\": {{animoMood}},\n  \"energy\": {{animoEnergy}},\n  \"factors\": []\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valor distinto en cada corrida para comprobar que se guarda lo último que se envió",
+                  "const min = new Date().getMinutes();",
+                  "pm.collectionVariables.set('animoMood', (min % 5) + 1);",
+                  "pm.collectionVariables.set('animoEnergy', min % 11);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "pm.test('status 201 (primero del día) o 200 (actualiza)', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if (pm.response.code === 201) {",
+                  "  pm.test('el primer registro del día da 5 XP', () => pm.expect(j.xpAwarded).to.eql(5));",
+                  "  pm.collectionVariables.set('xpGanada', Number(pm.collectionVariables.get('xpGanada')) + j.xpAwarded);",
+                  "} else {",
+                  "  pm.test('actualizar no vuelve a dar XP', () => pm.expect(j.xpAwarded).to.eql(0));",
+                  "}",
+                  "pm.test('guarda el ánimo enviado', () => pm.expect(j.log && j.log.mood).to.eql(Number(pm.collectionVariables.get('animoMood'))));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "El ánimo de hoy refleja el último registro",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/animo/hoy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "animo",
+                "hoy"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('mood igual al enviado', () => pm.expect(j && j.mood).to.eql(Number(pm.collectionVariables.get('animoMood'))));",
+                  "pm.test('energy igual a la enviada', () => pm.expect(j && j.energy).to.eql(Number(pm.collectionVariables.get('animoEnergy'))));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "M06 · GET /animo/hoy",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "x-user-id",
-            "value": "{{testUserId}}"
-          }
-        ],
-        "url": "{{baseUrl}}/animo/hoy"
-      },
-      "event": [
+      "name": "Funcional · M06",
+      "description": "Diario: crear, leer, editar y borrar una entrada [QA] (no compartida con el tutor).",
+      "item": [
         {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
-            ]
-          }
+          "name": "Crear entrada de diario QA",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/animo/diario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "animo",
+                "diario"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"[QA] corrida {{runId}}\",\n  \"shared\": false\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "pm.test('guarda el texto', () => pm.expect(j.text).to.eql('[QA] corrida ' + pm.variables.get('runId')));",
+                  "pm.test('no se comparte con el tutor', () => pm.expect(j.shared).to.eql(false));",
+                  "pm.collectionVariables.set('diarioId', j.id || '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leer: la entrada aparece en el diario",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/animo/diario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "animo",
+                "diario"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('la entrada QA está en la lista', () => pm.expect(pm.response.json().map((e) => e.id)).to.include(pm.collectionVariables.get('diarioId')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Editar entrada de diario QA",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/animo/diario/{{diarioId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "animo",
+                "diario",
+                "{{diarioId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"[QA] editada {{runId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('guarda el texto editado', () => pm.expect(pm.response.json().text).to.eql('[QA] editada ' + pm.variables.get('runId')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Borrar entrada de diario QA",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/animo/diario/{{diarioId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "animo",
+                "diario",
+                "{{diarioId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Confirmar que la entrada ya no existe",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/animo/diario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "animo",
+                "diario"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('la entrada borrada ya no aparece', () => pm.expect(j.map((e) => e.id)).to.not.include(pm.collectionVariables.get('diarioId')));",
+                  "pm.test('no quedan entradas [QA]', () => pm.expect(j.filter((e) => String(e.text).startsWith('[QA]')).length).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Funcional · M04",
+      "description": "Tienda: crear, leer, editar y borrar una recompensa personal [QA]; una compra sin puntos no debe mover nada.",
+      "item": [
+        {
+          "name": "Escaparate de la tienda",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tienda/articulos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tienda",
+                "articulos"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('es una lista', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rango de precios permitido",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tienda/precio-sugerido",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tienda",
+                "precio-sugerido"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('trae el rango permitido', () => { pm.expect(j.allowedMin).to.be.a('number'); pm.expect(j.allowedMax).to.be.at.least(j.allowedMin); });",
+                  "// Precio máximo permitido: así la compra sin puntos suficientes es segura",
+                  "pm.collectionVariables.set('recompensaPrecio', j.allowedMax);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Crear recompensa personal QA",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tienda/recompensas",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tienda",
+                "recompensas"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"[QA] {{runCorto}}\",\n  \"description\": \"Prueba automática\",\n  \"icon\": \"gift\",\n  \"pointType\": \"cultura\",\n  \"price\": {{recompensaPrecio}},\n  \"consumable\": false\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "pm.test('es una recompensa personal', () => pm.expect(j.isCustom).to.eql(true));",
+                  "pm.test('guarda el precio', () => pm.expect(j.price).to.eql(Number(pm.collectionVariables.get('recompensaPrecio'))));",
+                  "pm.collectionVariables.set('recompensaId', j.id || '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leer recompensa QA",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tienda/recompensas/{{recompensaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tienda",
+                "recompensas",
+                "{{recompensaId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('es la recompensa creada', () => pm.expect(pm.response.json().name).to.eql('[QA] ' + pm.variables.get('runCorto')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Editar recompensa QA",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tienda/recompensas/{{recompensaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tienda",
+                "recompensas",
+                "{{recompensaId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"[QA] editada {{runCorto}}\",\n  \"description\": \"Prueba automática\",\n  \"icon\": \"gift\",\n  \"pointType\": \"cultura\",\n  \"price\": {{recompensaPrecio}},\n  \"consumable\": false\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('guarda el nombre editado', () => pm.expect(pm.response.json().name).to.eql('[QA] editada ' + pm.variables.get('runCorto')));",
+                  "// La compra solo es segura si el usuario QA NO alcanza a pagarla",
+                  "const cultura = JSON.parse(pm.collectionVariables.get('puntosInicial')).cultura;",
+                  "if (cultura >= Number(pm.collectionVariables.get('recompensaPrecio'))) {",
+                  "  console.log('El usuario QA sí alcanza a pagar la recompensa: se omite la compra para no gastar sus puntos.');",
+                  "  postman.setNextRequest('Borrar recompensa QA');",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Comprar sin puntos suficientes se rechaza",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/tienda/compras",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tienda",
+                "compras"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"itemId\": \"{{recompensaId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('avisa que faltan puntos', () => pm.expect(pm.response.json().error).to.match(/puntos suficientes/i));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Los puntos no cambiaron tras la compra rechazada",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/usuarios/me/puntos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "usuarios",
+                "me",
+                "puntos"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const antes = JSON.parse(pm.collectionVariables.get('puntosInicial'));",
+                  "const g = JSON.parse(pm.collectionVariables.get('puntosGanados'));",
+                  "pm.test('los puntos de cultura siguen igual', () => pm.expect(pm.response.json().cultura).to.eql(antes.cultura + g.cultura));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Borrar recompensa QA",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tienda/recompensas/{{recompensaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tienda",
+                "recompensas",
+                "{{recompensaId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Confirmar que la recompensa ya no existe",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tienda/recompensas/{{recompensaId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tienda",
+                "recompensas",
+                "{{recompensaId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Inventario del usuario QA",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/inventario",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "inventario"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('trae rewards, consumables y clothing', () => pm.expect(j).to.have.all.keys('rewards', 'consumables', 'clothing'));",
+                  "pm.test('la recompensa QA no quedó en el inventario', () => pm.expect(j.rewards.map((r) => r.id)).to.not.include(pm.collectionVariables.get('recompensaId')));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Integridad · M01",
+      "description": "Al final de la corrida, la XP y los puntos del usuario QA deben cuadrar exactamente con lo que la corrida dijo haber ganado.",
+      "item": [
+        {
+          "name": "La XP de la mascota cuadra con lo ganado",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/tamagotchi",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tamagotchi"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const esperada = Number(pm.collectionVariables.get('xpInicial')) + Number(pm.collectionVariables.get('xpGanada'));",
+                  "pm.test('xp final = xp inicial + xp ganada en la corrida', () => pm.expect(pm.response.json().xp).to.eql(esperada));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Los puntos cuadran con lo ganado",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/usuarios/me/puntos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "usuarios",
+                "me",
+                "puntos"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "const antes = JSON.parse(pm.collectionVariables.get('puntosInicial'));",
+                  "const g = JSON.parse(pm.collectionVariables.get('puntosGanados'));",
+                  "['cultura', 'fisico', 'enfoque'].forEach((k) =>",
+                  "  pm.test('puntos de ' + k + ' cuadran', () => pm.expect(j[k]).to.eql(antes[k] + g[k])));"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

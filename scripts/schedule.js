@@ -1,14 +1,16 @@
 require('./dns-config');
 
-// Ejecuta las pruebas cada cierto tiempo. Uso: npm run watch [environment]
+// Monitoreo activo: ejecuta run.js cada QA_CRON (por defecto cada 3 minutos).
+// Uso: npm run watch            (producción)
+//      node scripts/schedule.js local
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const cron = require('node-cron');
 
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
-const expr = process.env.QA_CRON || '*/30 * * * *';
-const envName = process.argv[2] || 'local';
+const expr = process.env.QA_CRON || '*/3 * * * *';
+const envName = process.argv[2] || 'production';
 if (!cron.validate(expr)) {
   console.error(`QA_CRON no es una expresión válida: "${expr}"`);
   process.exit(1);
@@ -16,12 +18,18 @@ if (!cron.validate(expr)) {
 
 let running = false;
 function runOnce() {
-  if (running) return console.log('Corrida anterior sigue en curso, se omite.');
+  if (running) {
+    console.log(`[${new Date().toISOString()}] La corrida anterior sigue en curso; esta se omite.`);
+    return;
+  }
   running = true;
-  spawn(process.execPath, [path.join(__dirname, 'run.js'), envName], { stdio: 'inherit' })
-    .on('exit', () => { running = false; });
+  // QA_EJECUTOR=cron queda en el log como "quién" lanzó la corrida
+  spawn(process.execPath, [path.join(__dirname, 'run.js'), envName], {
+    stdio: 'inherit',
+    env: { ...process.env, QA_EJECUTOR: 'cron' },
+  }).on('exit', () => { running = false; });
 }
 
 cron.schedule(expr, runOnce);
-console.log(`QA programado (${expr}) contra "${envName}". Primera corrida ahora.`);
+console.log(`Monitoreo programado (${expr}) contra "${envName}". Primera corrida ahora. Ctrl+C para detener.`);
 runOnce();

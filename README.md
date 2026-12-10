@@ -1,206 +1,136 @@
-# RPG-life-api-test
+# liferpg-qa · Monitoreo activo de la API de Life-RPG
 
-Pruebas automatizadas de la API de **Life-RPG** con **Postman + Newman**. Cada corrida se guarda en una base de MongoDB Atlas independiente (`liferpg_qa`) para llevar historial de resultados. Se puede ejecutar a mano o de forma programada con cron.
+Pruebas automatizadas de la API de **Life-RPG** con **Postman + Newman**. Corren **contra producción cada 3 minutos** (`node-cron`) con un **usuario QA dedicado** y guardan cada corrida en MongoDB Atlas (`liferpg_qa`). De esos registros salen los SLI de los niveles de servicio.
 
-Para configurar un servicio de testing aislado en Render y medir los niveles de servicio, consulta la [guía de QA en Render](QA-RENDER.md). Los entornos `render` y `production` del repositorio apuntan al mismo host: para la réplica, crea el entorno `testing` de la guía.
+- **Monitoreo activo:** el runner consulta la API por iniciativa propia y de forma programada, sin esperar a que un usuario reporte la falla.
+- **Disponibilidad ≠ funcionalidad:** una ruta puede responder 200 y aun así aplicar mal la regla de negocio. Por eso hay pruebas que **escriben** y luego revisan que la regla se cumplió.
 
-## Estructura
+## Entornos
 
-```
-RPG-life-api-test/
-├── collections/
-│   └── liferpg.postman_collection.json   # Casos de prueba (requests + aserciones)
-├── environments/
-│   └── local.postman_environment.json    # Variables del entorno local
-├── scripts/
-│   ├── setup-db.js                       # Crea los índices de la base de QA (una sola vez)
-│   ├── run.js                            # Ejecuta la colección y guarda el resultado
-│   └── schedule.js                       # Ejecuta run.js periódicamente (node-cron)
-├── .env                                  # Configuración local (no se sube a Git)
-└── package.json
-```
+| Entorno | URL | Para qué | Identidad |
+|---|---|---|---|
+| DEV (`local`) | `http://localhost:3000/api/v1` | Probar en la compu antes de subir cambios | `x-user-id` (solo fuera de producción) |
+| QA (`testing`) | `https://liferpg-backend-testing.onrender.com/api/v1` | Ambiente de pruebas en Render | Token de Firebase |
+| **PRD (`production`)** | `https://liferpg-backend-56d5.onrender.com/api/v1` | **La medición de los niveles de servicio** | Token de Firebase del usuario QA |
 
-## Requisitos
-
-- Node.js 18 o superior (probado con Node 22).
-- El **backend de Life-RPG** corriendo y conectado a su base (`pnpm dev` en el repo del backend).
-- Una base de MongoDB Atlas para guardar los resultados. **No uses la base de la app.**
+Cada corrida guarda el `environment` que responde el propio servidor en `/estado` (`entornoServidor`). Así queda la evidencia de que se probó producción y no otro entorno. La prueba "Estado de la API" falla si el servidor no está en `production`.
 
 ## Instalación
 
 ```bash
 npm install
-# Crea .env con las variables de la sección siguiente.
-npm run setup:db         # crea los índices, solo la primera vez
+cp .env.example .env        # en Windows: copy .env.example .env
+npm run setup:db            # índices de liferpg_qa (se puede repetir)
+npm run setup:qa            # cuenta del juego y hábitos [QA] del usuario QA (se puede repetir)
 ```
 
-## Configuración (`.env`)
+Variables de `.env` (ver `.env.example`):
 
-| Variable              | Descripción                                                  | Ejemplo                                                  |
-| --------------------- | ------------------------------------------------------------ | -------------------------------------------------------- |
-| `QA_BASE_URL`         | URL base de la API a probar (sobrescribe la del environment) | `http://localhost:3000/api/v1`                           |
-| `QA_MONGODB_URI`      | URI de Atlas donde se guardan los resultados                 | `mongodb+srv://user:password@cluster0.xxxx.mongodb.net/` |
-| `QA_DB_NAME`          | Nombre de la base de QA                                      | `liferpg_qa`                                             |
-| `QA_CRON`             | Frecuencia de las corridas automáticas                       | `*/30 * * * *`                                           |
-| `QA_RESULTS_TTL_DAYS` | Días que se conserva el detalle por petición                 | `90`                                                     |
+| Variable | Qué es |
+|---|---|
+| `QA_MONGODB_URI`, `QA_DB_NAME` | Atlas donde se guardan los logs (no la base de la app) |
+| `QA_FIREBASE_API_KEY` | Web API key pública del proyecto de Firebase de la app (ya viene en `.env.example`) |
+| `QA_FIREBASE_EMAIL`, `QA_FIREBASE_PASSWORD` | Cuenta QA. La contraseña **solo** va en `.env`, nunca en el repo ni en el log |
+| `QA_CRON` | Frecuencia del monitoreo: `*/3 * * * *` = cada 3 min |
+| `QA_RESULTS_TTL_DAYS` | Días que se conserva el detalle por petición (90) |
 
-> Si la contraseña de la URI tiene caracteres especiales (`@ # / :`), codifícala con `encodeURIComponent`.
+`scripts/dns-config.js` fuerza los DNS 8.8.8.8 y 1.1.1.1, porque algunas redes de casa no resuelven los registros SRV de `mongodb+srv://`.
 
-## Uso
+## Comandos
 
-| Comando              | Qué hace                                        |
-| -------------------- | ----------------------------------------------- |
-| `npm run setup:db`   | Crea los índices de `liferpg_qa` (una sola vez) |
-| `npm test`           | Una corrida con el environment por defecto      |
-| `npm run test:local` | Una corrida con el environment `local`          |
-| `npm run watch`      | Corridas automáticas según `QA_CRON`            |
+| Comando | Qué hace |
+|---|---|
+| `npm test` | Una corrida contra **producción** (`ejecutor: manual`) |
+| `npm run watch` | **Monitoreo cada 3 min** contra producción (`ejecutor: cron`) |
+| `npm run test:local` / `test:testing` | Una corrida contra DEV o QA |
+| `npm run hallazgos` | Corre a mano las pruebas de los defectos conocidos (ver abajo) |
+| `npm run setup:qa` | Prepara al usuario QA (idempotente) |
 
-Antes de correr las pruebas, confirma que `http://localhost:3000/api/v1/estado` responde `"database": "ok"`. Si no, las pruebas fallarán por infraestructura y no por errores de la API.
+Códigos de salida: `0` todo pasó · `1` alguna prueba falló · `2` no se pudo guardar en MongoDB (queda en `reports/`) · `3` ya había otra corrida en curso.
 
 ## Qué se prueba
 
-La colección tiene **11 casos (requests)** con **24 aserciones**, agrupados en tres capas:
+La colección sigue el **flujo de un día de uso**: revisar el servidor, entrar con la cuenta, ver la mascota, marcar el hábito, registrar el ánimo, escribir y borrar en el diario, crear y borrar una recompensa, y comprobar que todo cuadra. Cada carpeta se llama `capa · módulo`, y de ahí salen los campos `capa` y `modulo` del log. En total son 30 peticiones y unas 100 aserciones. Todas llevan además "sin error del servidor (5xx)".
 
-| Capa            | Casos                                                                        | Qué valida                                                                                            |
-| --------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| **Salud**       | `GET /estado`, `GET /health`                                                 | 200 y `database: ok` en ambas rutas; `/estado` comprueba además `status: ok` y el tiempo de respuesta |
-| **Contrato**    | Ruta inexistente, JSON inválido, Bearer inválido                             | 404 `NOT_FOUND`, 400 `BAD_REQUEST`, 401 `UNAUTHORIZED`; el caso 404 comprueba además el campo `error` |
-| **Funcionales** | M00 cuenta, M02 hábitos, M03 misiones, M04 tienda, M04 inventario, M06 ánimo | 200 y estructura esperada de la respuesta                                                             |
+| Capa · módulo | Qué verifica | SLI al que alimenta |
+|---|---|---|
+| Salud · Servidor | `/estado` y `/health` responden 200 con `database: ok`, y el servidor está en `production` | Disponibilidad |
+| Contrato · Servidor | Ruta inexistente → 404 `NOT_FOUND`; JSON roto → 400 `BAD_REQUEST`; siempre con el formato `{ error, code }` | Éxito |
+| Seguridad · M00 | Token inválido → 401; **suplantar con `x-user-id` sin token → 401 en producción** | Éxito |
+| Funcional · M00 | La cuenta es la del usuario QA | Éxito |
+| Funcional · M01 | XP y puntos antes de las acciones (línea base de la corrida) | — |
+| Funcional · M02 | Check-in del hábito QA: el **primero del día** da 201 y suma la XP; los siguientes dan **409** y la integridad comprueba que no se pagó XP dos veces | Éxito |
+| Funcional · M06 Ánimo | Registro con un valor distinto en cada corrida; `/hoy` lo refleja; solo el primero del día da 5 XP | Éxito |
+| Funcional · M06 Diario | **Crear → leer → editar → borrar → confirmar que ya no existe** (entrada `[QA]`, `shared: false`) | Éxito |
+| Funcional · M04 Tienda | **Crear → leer → editar → borrar** una recompensa personal `[QA]` (solo la ve su dueño); **comprar sin puntos → 400** y los puntos no cambian | Éxito |
+| Integridad · M01 | Al final, **XP y puntos = valores iniciales + lo que la corrida dijo haber ganado** | Integridad |
 
-Los códigos 404, 400 y 401 de la capa de contrato son **respuestas esperadas**: la prueba pasa cuando la API los devuelve.
+### Reglas para escribir en producción
 
-### Datos de prueba que se asumen
+1. Solo con el **usuario QA**: nada de amigos, retos, regalos ni push.
+2. **Cada corrida deja todo como estaba.** Solo borra lo que ella misma creó, marcado con `[QA]`.
+3. **Barrido:** al empezar, `run.js` borra los `[QA]` que haya dejado una corrida cortada y lo anota en `barrido`.
+4. **Nada que gaste la economía.** La compra solo se intenta si el usuario QA **no** alcanza a pagarla. El hábito QA suma puntos físicos, así que los de cultura no cambian.
+5. **Una corrida a la vez:** un candado (`reports/.corrida.lock`) evita que una corrida manual y la del cron usen al usuario QA al mismo tiempo.
+6. **Lo que se sabe que falla no va en el cron** (ver hallazgos), para no marcar en rojo el tablero todo el día por un defecto ya conocido.
 
-Las pruebas funcionales usan el usuario definido en `environments/local.postman_environment.json`:
+## Logs: dónde están y qué registran
 
-| Variable        | Valor                      |
-| --------------- | -------------------------- |
-| `testUserId`    | `6b0356a060aaa347e384ceb7` |
-| `testUserEmail` | `testing@liferpg.com`      |
+Base **`liferpg_qa`** en MongoDB Atlas. El runner **solo inserta**: nunca actualiza ni borra. Además deja una copia local en `reports/last-run.json` y `reports/historial.jsonl`, por si Atlas no responde.
 
-Ese usuario debe existir en la base del backend **con su cuenta creada** (`POST /usuarios/me/cuenta`). Si no, `GET /usuarios/me/cuenta` responde 404.
+- **`test_runs`**: un documento por corrida. Se conserva siempre, porque es la evidencia para el SLA.
+- **`test_results`**: un documento por petición, ligado por `runId` y `corrida`. Se borra solo a los 90 días (índice TTL en `timestamp`).
 
-La autenticación se hace con el encabezado `x-user-id`, que el backend solo acepta si `NODE_ENV` **no** es `production`.
+| Pregunta | Campos de `test_results` |
+|---|---|
+| ¿Quién? | `ejecutor` (`cron` o `manual`, equipo, herramienta) y `usuarioQA` (correo enmascarado, últimos 6 del uid; **nunca el token**) |
+| ¿Qué? | `accion`, `metodo`, `ruta`, `codigo`, `passed`, `failures` |
+| ¿Cuándo? | `timestamp` (hora real de la petición, UTC) |
+| ¿Cómo? | `tiempoMs`, `aserciones`, `fase` (`normal` o `calentamiento`), `version`, `entorno` |
+| ¿En qué módulo? | `modulo` (Servidor, M00, M01, M02, M04, M06) y `capa` (salud, contrato, seguridad, funcional, integridad) |
+| Traza | `traceId` = `corrida-NN`; también viaja en el encabezado `X-Request-Id` de cada petición |
 
-## Resultados en MongoDB
+En `test_runs` también quedan `saludOk`, `contratoOk`, `funcionalOk` e `integridadOk` por separado. Así una falla de un módulo no se cuenta como "caída" del servicio. También quedan el `calentamiento` (intentos y ms para despertar Render), el `barrido` y `porModulo`.
 
-Base `liferpg_qa`:
+**Calentamiento:** Render gratuito duerme el servicio si no recibe tráfico. La corrida lo despierta, **mide cuánto tardó y lo registra**; no lo esconde. Si hubo reintentos o el servidor lleva menos de 5 min arriba (`uptimeSeconds`), la corrida queda con `fase: "calentamiento"`. En el SLA eso va como exclusión.
 
-| Colección      | Contenido                                             | Retención                                                  |
-| -------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
-| `test_runs`    | Resumen de cada corrida                               | Permanente                                                 |
-| `test_results` | Detalle por petición, ligado a la corrida por `runId` | Se borra solo tras `QA_RESULTS_TTL_DAYS` días (índice TTL) |
+Consulta de ejemplo (últimas fallas por módulo):
 
-Al terminar cada corrida, la consola indica el id guardado y si fue exitosa o con fallas.
+```js
+db.test_results.aggregate([
+  { $match: { esquema: 2, entorno: 'production', tipo: 'monitoreo', passed: false } },
+  { $group: { _id: '$modulo', fallas: { $sum: 1 }, ultima: { $max: '$timestamp' } } },
+  { $sort: { fallas: -1 } },
+]);
+```
 
-## Ejecución programada y limitaciones
+## Monitoreo cada 3 minutos en una compu
 
-`npm run watch` lanza las pruebas según `QA_CRON` mientras el proceso esté vivo.
+`npm run watch` corre una vez al iniciar y luego cada 3 min. Son 20 corridas por hora y 480 al día. Si una corrida sigue en curso cuando toca la siguiente, la nueva se omite. Mientras corre, producción ya no se duerme.
 
-- Las corridas solo se ejecutan si el equipo está **encendido y despierto**. Durante una suspensión, el script y el backend se congelan y las corridas de ese lapso se pierden.
-- Para dejarlo corriendo en una laptop: conectada al cargador, tapa en "No haga nada" y suspensión en "Nunca" (con corriente). Mantén abiertas las terminales del backend y del script.
-- Un reinicio, cierre de sesión o corte de luz mata los procesos; hay que volver a lanzarlos.
-- Un hueco en el historial no implica necesariamente una caída del backend.
+- Las corridas solo ocurren si **la compu está encendida y despierta**. En Windows: conectada al cargador; Panel de control › Opciones de energía › "Al cerrar la tapa: No hacer nada" y "Suspender: Nunca" con corriente. Deja abierta la terminal de `npm run watch`.
+- Un hueco en el historial significa **"sin medición"**, no "caída". En el SLA se declara como ventana sin medición.
+- GitHub Actions no sirve para esto: lo más seguido que puede programarse es cada 5 min, y en horas de carga se retrasa.
 
-Para una ejecución permanente, lo recomendable es un servidor siempre encendido (VM, Raspberry Pi) con el backend accesible.
+## Hallazgos conocidos (plan de mejora)
 
-## Uso
+Los detectaron las pruebas de escritura y la revisión del código del backend. Están en `collections/hallazgos.postman_collection.json` y se corren a mano con `npm run hallazgos`. Mientras fallen, el defecto sigue abierto; cuando se corrija el backend, esa misma corrida es la **prueba de confirmación**.
 
-| Comando            | Qué hace                                |
-| ------------------ | --------------------------------------- |
-| `npm test`         | Una corrida contra el entorno `local`   |
-| `npm run watch`    | Corre ahora y luego según `QA_CRON`     |
-| `npm run setup:db` | Crea índices y la expiración automática |
+| # | Módulo | Defecto | Riesgo | Corrección propuesta |
+|---|---|---|---|---|
+| H1 | M02 | `GET /habitos/:id` no pide sesión | Cualquiera lee los hábitos de otro con el id | Usar `resolveUserId` y filtrar por `userId` |
+| H2 | M02 | `PUT` y `PATCH /habitos/:id` no piden sesión | Cualquiera edita o desactiva hábitos ajenos | Igual que H1 |
+| H3 | M02 | Marcar → desmarcar → volver a marcar el mismo día da 409 `CONFLICT` | El usuario no puede corregir su check-in | Al volver a marcar, reutilizar el registro revertido en lugar de crear otro (índice único `habitId + periodStart`) |
+| H4 | M02 | El check-in no valida que el hábito sea del usuario | Ganar XP con hábitos ajenos | Filtrar por `userId` |
+| H5 | M02 | El "hoy" se calcula con la hora del servidor (UTC en Render) | Para México el día cambia a las 6 p. m. | Usar la zona horaria como el M06 |
+| H6 | M01 | Si el usuario no existe, `ensureUserAndProfile` toma al primero de la base | Mostrar el perfil de otro usuario | Responder 404 |
+| H7 | M02 | Un hábito marcado hoy sale `done: false` en `/habitos/hoy`, y el segundo check-in da 409 `CONFLICT` en vez de `ALREADY_CHECKED_IN`. La consulta usa `revertedAt: null`, pero en MongoDB el check-in se crea sin ese campo, así que nunca lo encuentra | En la app el hábito nunca aparece como hecho; también causa H3 | Crear el check-in con `revertedAt: null` o filtrar con `revertedAt: { isSet: false }` |
 
-Códigos de salida de `npm test`:
-
-- `0`: todas las pruebas pasaron y se guardaron.
-- `1`: alguna prueba falló.
-- `2`: las pruebas se ejecutaron, pero no se pudo guardar en MongoDB (el resultado queda en `reports/last-run.json`).
-
-## Rutas probadas
-
-Todas usan `{{baseUrl}}` (por defecto `http://localhost:3000/api/v1`).
-Las peticiones marcadas con `x-user-id` usan el usuario de prueba `{{testUserId}}`; solo funcionan si la API **no** está en `NODE_ENV=production`.
-La colección no prueba escrituras: el único `POST` se rechaza por su JSON inválido. Al usar Firebase, se debe aprovisionar antes al usuario de QA para evitar que la primera petición autenticada lo cree o vincule durante la corrida.
-
-| #   | Petición                    | Método y ruta                                               | Módulo                         | Qué verifica                                                 |
-| --- | --------------------------- | ----------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------ |
-| 1   | Estado · GET /estado        | `GET /estado`                                               | Base del servidor              | 200, `status: ok`, `database: ok`, respuesta en menos de 3 s |
-| 2   | Estado · alias GET /health  | `GET /health`                                               | Base del servidor              | 200 y `database: ok`                                         |
-| 3   | Contrato · ruta inexistente | `GET /no-existe`                                            | Base del servidor              | 404, `code: NOT_FOUND` y mensaje `error`                     |
-| 4   | Contrato · JSON inválido    | `POST /health`                                              | Base del servidor              | 400 y `code: BAD_REQUEST`                                    |
-| 5   | Auth · Bearer inválido      | `GET /animo/hoy` con `Authorization: Bearer token-invalido` | M00 · Usuarios y autenticación | 401 y `code: UNAUTHORIZED`                                   |
-| 6   | M00 · cuenta                | `GET /usuarios/me/cuenta` (`x-user-id`)                     | M00 · Usuarios y autenticación | 200 y el `email` es el del usuario de prueba                 |
-| 7   | M02 · hábitos de hoy        | `GET /habitos/hoy` (`x-user-id`)                            | M02 · Hábitos                  | 200 y respuesta tipo lista                                   |
-| 8   | M03 · misiones activas      | `GET /misiones?estado=activa` (`x-user-id`)                 | M03 · Misiones y enfoque       | 200 y respuesta tipo lista                                   |
-| 9   | M04 · escaparate            | `GET /tienda/articulos` (`x-user-id`)                       | M04 · Tienda                   | 200 y respuesta tipo lista                                   |
-| 10  | M04 · inventario            | `GET /inventario` (`x-user-id`)                             | M04 · Tienda e inventario      | 200 y claves `rewards`, `consumables`, `clothing`            |
-| 11  | M06 · ánimo de hoy          | `GET /animo/hoy` (`x-user-id`)                              | M06 · Estado de ánimo          | 200                                                          |
-
-### Cobertura por módulo
-
-| Módulo                       | Estado de las pruebas                             |
-| ---------------------------- | ------------------------------------------------- |
-| Base del servidor            | Cubierto (4 pruebas)                              |
-| M00 Usuarios y autenticación | Cubierto parcialmente (cuenta y rechazo de token) |
-| M01 Tamagotchi y perfil      | Pendiente                                         |
-| M02 Hábitos                  | Solo lectura. Falta check-in y su repetición      |
-| M03 Misiones y enfoque       | Solo lectura. Falta crear y completar misión      |
-| M04 Tienda e inventario      | Solo lectura. Falta comprar con y sin saldo       |
-| M05 Logros                   | Pendiente (reclamo doble de recompensa)           |
-| M06 Estado de ánimo          | Solo lectura. Falta registrar                     |
-| M07 Visualizador de usuarios | Sin rutas en la API                               |
-| M08 Botín                    | Pendiente (enviar regalo)                         |
-| M09 Diario de aventura       | Pendiente                                         |
-| M10 Notificaciones           | Sin montar en el router principal                 |
-| M11 Resumen de progreso      | Pendiente                                         |
-| M12 Retos de grupo           | Pendiente                                         |
-| M13 Sincronización y red     | Sin rutas en la API                               |
-| M14 Economía global          | Pendiente (requiere usuario ADMIN)                |
-| M15 Gestión de base de datos | Sin rutas en la API                               |
-
-Las pruebas más importantes que faltan son las que modifican datos y comprueban que no se dupliquen: doble check-in, compra sin saldo, doble reclamo de logro. Conviene hacerlas con un usuario QA distinto al de desarrollo.
-
-## Datos que se guardan en MongoDB
-
-Base `liferpg_qa`. No se guardan directamente headers, cuerpos de petición ni de respuesta, ni tokens. Los mensajes de aserción pueden incluir valores de prueba, como el correo de QA.
-
-**`test_runs`** (un documento por corrida):
-
-| Campo                                   | Descripción                            |
-| --------------------------------------- | -------------------------------------- |
-| `startedAt`, `finishedAt`, `durationMs` | Cuándo corrió y cuánto tardó           |
-| `environment`, `baseUrl`                | Entorno y URL probada                  |
-| `apiVersion`                            | Versión de la API, tomada de `/estado` |
-| `passed`                                | `true` si todas las pruebas pasaron    |
-| `requests`                              | `{ total, failed }`                    |
-| `assertions`                            | `{ total, failed }`                    |
-| `avgResponseMs`, `maxResponseMs`        | Tiempos de respuesta                   |
-
-**`test_results`** (un documento por petición, enlazado con `runId`):
-
-| Campo                               | Descripción                                                               |
-| ----------------------------------- | ------------------------------------------------------------------------- |
-| `runId`, `environment`, `createdAt` | Corrida a la que pertenece                                                |
-| `request`, `method`, `path`         | Qué se probó                                                              |
-| `statusCode`, `responseTimeMs`      | Respuesta obtenida                                                        |
-| `passed`, `assertionsTotal`         | Resultado de la petición                                                  |
-| `failures`                          | Solo las aserciones que fallaron, con su mensaje (o el error de conexión) |
-
-El resumen de cada corrida se conserva siempre. El detalle de `test_results` se borra solo después de `QA_RESULTS_TTL_DAYS` días.
+H4 a H6 se encontraron leyendo el código; no tienen prueba automática porque requieren un segundo usuario o cambiar la hora del servidor.
 
 ## Cómo agregar una prueba
 
-1. Agrega la petición a `collections/liferpg.postman_collection.json` (o impórtala en Postman, edítala y vuelve a exportarla).
-2. Escribe sus aserciones en el evento `test` con `pm.test(...)`.
-3. Si usa el usuario de prueba, agrega el header `x-user-id: {{testUserId}}`.
-4. Ejecuta `npm test` y revisa que aparezca en `reports/last-run.json`.
-5. Actualiza la tabla de rutas de este README.
-
-## Notas
-
-- El usuario de prueba es `dev.yess@liferpg.test`. Su ID y su email están en el environment; nunca guardes contraseñas o tokens en el repositorio.
-- Con la API en `NODE_ENV=production` se desactiva `x-user-id`. El runner obtiene un token de Firebase si se configuran `QA_FIREBASE_API_KEY`, `QA_FIREBASE_EMAIL` y `QA_FIREBASE_PASSWORD`.
-- Para otro entorno, copia `environments/local.postman_environment.json` con otro nombre (por ejemplo `staging`) y ejecuta `node scripts/run.js staging`.
-- Los resultados se pueden visualizar conectando `liferpg_qa` a MongoDB Atlas Charts.
+1. Agrégala en la carpeta `capa · módulo` que corresponda (o crea una con ese formato).
+2. Escribe sus aserciones con `pm.test(...)`. La sesión, la traza y la revisión de 5xx las pone la colección.
+3. Si escribe datos: hazlo solo con el usuario QA, marca lo creado con `[QA]` y bórralo en la misma corrida.
+4. Corre `npm test` y revisa `reports/last-run.json`.

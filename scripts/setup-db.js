@@ -1,6 +1,6 @@
 require('./dns-config');
 
-// Crea los índices de liferpg_qa. Se ejecuta una sola vez: npm run setup:db
+// Crea los índices de liferpg_qa. Se puede correr más de una vez: npm run setup:db
 const path = require('node:path');
 const { MongoClient } = require('mongodb');
 
@@ -14,16 +14,20 @@ async function main() {
     await client.connect();
     const db = client.db(process.env.QA_DB_NAME || 'liferpg_qa');
 
+    // Resumen por corrida (se conserva siempre: es la evidencia del SLA)
     await db.collection('test_runs').createIndex({ startedAt: -1 });
-    await db.collection('test_runs').createIndex({ environment: 1, startedAt: -1 });
+    await db.collection('test_runs').createIndex({ entorno: 1, tipo: 1, startedAt: -1 });
 
+    // Detalle por petición (v2): consultas por módulo, por corrida y por traza
     await db.collection('test_results').createIndex({ runId: 1 });
-    await db.collection('test_results').createIndex({ request: 1, createdAt: -1 });
-    // El detalle por petición se borra solo pasados N días; el resumen de cada corrida se conserva.
-    await db.collection('test_results').createIndex({ createdAt: 1 }, { expireAfterSeconds: ttlDays * 86400 });
+    await db.collection('test_results').createIndex({ corrida: 1 });
+    await db.collection('test_results').createIndex({ entorno: 1, modulo: 1, timestamp: -1 });
+    await db.collection('test_results').createIndex({ traceId: 1 });
+    // Política de retención: el detalle se borra solo pasados N días
+    await db.collection('test_results').createIndex({ timestamp: 1 }, { expireAfterSeconds: ttlDays * 86400, name: 'ttl_timestamp' });
 
     console.log(`Índices listos en "${db.databaseName}" (detalle conservado ${ttlDays} días).`);
-  } finally { 
+  } finally {
     await client.close();
   }
 }

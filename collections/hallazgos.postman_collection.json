@@ -1,0 +1,308 @@
+{
+  "info": {
+    "name": "Life-RPG · hallazgos conocidos",
+    "description": "Defectos encontrados por las pruebas. Cada prueba dice lo que DEBERÍA pasar; mientras falle, el defecto sigue abierto.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Identidad y traza de cada petición (lo agrega la colección, no cada request).",
+          "// - Con authToken (producción): Authorization: Bearer <token de Firebase del usuario QA>.",
+          "// - Sin token (solo entorno local): x-user-id del usuario de prueba.",
+          "// - Las peticiones con el encabezado X-QA-Anonimo no llevan sesión a propósito.",
+          "const anonimo = pm.request.headers.has('X-QA-Anonimo');",
+          "if (anonimo) pm.request.headers.remove('X-QA-Anonimo');",
+          "if (!anonimo && !pm.request.headers.has('Authorization')) {",
+          "  const token = pm.variables.get('authToken');",
+          "  const devId = pm.variables.get('testUserId');",
+          "  if (token) pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + token });",
+          "  else if (devId) pm.request.headers.upsert({ key: 'x-user-id', value: devId });",
+          "}",
+          "// Traza: runId + número de petición. run.js lo guarda como traceId en el log.",
+          "const n = Number(pm.collectionVariables.get('seq') || 0) + 1;",
+          "pm.collectionVariables.set('seq', n);",
+          "pm.request.headers.upsert({ key: 'X-Request-Id', value: (pm.variables.get('runId') || 'manual') + '-' + String(n).padStart(2, '0') });"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Ninguna respuesta debe ser un error del servidor (5xx): eso cuenta en el SLI de errores.",
+          "pm.test('sin error del servidor (5xx)', () => pm.expect(pm.response.code).to.be.below(500));"
+        ]
+      }
+    }
+  ],
+  "variable": [],
+  "item": [
+    {
+      "name": "Seguridad · M02",
+      "description": "Rutas de hábitos que no piden sesión.",
+      "item": [
+        {
+          "name": "Buscar [QA] Hábito monitor",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/habitos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const h = pm.response.json().find((x) => x.name === '[QA] Hábito monitor');",
+                  "pm.test('existe [QA] Hábito monitor (npm run setup:qa)', () => pm.expect(h).to.be.an('object'));",
+                  "pm.collectionVariables.set('habitoId', h ? h.id : 'sin-id');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "H1 Leer un hábito sin sesión debe dar 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-QA-Anonimo",
+                "value": "1"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/habitos/{{habitoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos",
+                "{{habitoId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401 (hoy responde 200: cualquiera lee hábitos ajenos con el id)', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "H2 Editar un hábito sin sesión debe dar 401",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-QA-Anonimo",
+                "value": "1"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/habitos/{{habitoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos",
+                "{{habitoId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"[QA] Hábito monitor\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401 (hoy responde 200: cualquiera edita hábitos ajenos; se manda el mismo nombre para no cambiar nada)', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Funcional · M02",
+      "description": "Desmarcar y volver a marcar el mismo día. Usa un hábito aparte para no afectar al del monitoreo.",
+      "item": [
+        {
+          "name": "Buscar [QA] Hábito hallazgos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/habitos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const h = pm.response.json().find((x) => x.name === '[QA] Hábito hallazgos');",
+                  "pm.test('existe [QA] Hábito hallazgos (npm run setup:qa)', () => pm.expect(h).to.be.an('object'));",
+                  "pm.collectionVariables.set('habitoHallazgoId', h ? h.id : 'sin-id');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Marcar el hábito de hallazgos",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/habitos/{{habitoHallazgoId}}/checkin",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos",
+                "{{habitoHallazgoId}}",
+                "checkin"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 o 409 si ya estaba marcado', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "H7 Hábito marcado hoy debe aparecer hecho",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/habitos/hoy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos",
+                "hoy"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const h = pm.response.json().find((x) => x.id === pm.collectionVariables.get('habitoHallazgoId'));",
+                  "pm.test('done true (hoy sale false: la consulta usa revertedAt: null y en MongoDB el campo no existe)', () => pm.expect(h && h.done).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Desmarcar el hábito de hallazgos",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/habitos/{{habitoHallazgoId}}/checkin",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos",
+                "{{habitoHallazgoId}}",
+                "checkin"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 o 404 si no había check-in', () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "H3 Volver a marcar el mismo día debe dar 201",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/habitos/{{habitoHallazgoId}}/checkin",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "habitos",
+                "{{habitoHallazgoId}}",
+                "checkin"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201 (hoy responde 409 CONFLICT por el índice único habitId + periodStart)', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

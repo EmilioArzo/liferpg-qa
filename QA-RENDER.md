@@ -22,7 +22,7 @@ Los códigos `404`, `400` y `401` son resultados esperados de las pruebas de con
 
 ### Preparar el entorno de testing en Render
 
-**Entorno evaluado:** el servicio de testing está desplegado en Render y la colección lo selecciona con `npm test -- testing`. `QA_BASE_URL`, si está definida en el proceso o en `.env`, sobrescribe la URL del archivo seleccionado sin cambiar la etiqueta que se guarda en los logs. Para confirmar el destino, se verifican tanto `environment` como `baseUrl` en el resumen de la corrida.
+**Entorno evaluado:** el servicio de testing está desplegado en Render y la colección lo selecciona con `npm run test:testing`. `QA_BASE_URL`, si está definida en el proceso o en `.env`, sobrescribe la URL del archivo seleccionado sin cambiar la etiqueta que se guarda en los logs. Para confirmar el destino, se verifican tanto `environment` como `baseUrl` en el resumen de la corrida.
 
 1. **MongoDB Atlas:** prepara `liferpg_test` para los datos de la aplicación, con un usuario de Atlas limitado a esa base y acceso de red desde el servicio de testing. Usa datos sintéticos, sin copiar usuarios reales. Conserva `liferpg_qa` para los resultados y usa credenciales separadas para el runner.
 2. **Render:** crea un Web Service nuevo desde `liferpg-backend`, en la rama o revisión que quieras probar. Con Node 22 y pnpm, usa `corepack enable && pnpm install --frozen-lockfile && pnpm db:generate` como comando de build y `pnpm start` como inicio. Configura `/api/v1/estado` como health check y deja que Render asigne `PORT`.
@@ -36,11 +36,11 @@ Primero confirma que el host nuevo responde `200` con `database: ok` en `/api/v1
 
 ```bash
 npm run setup:db              # una vez, para crear los índices de logs
-npm test -- testing           # una corrida manual contra el nuevo entorno
-npm run watch -- testing      # primera corrida inmediata y luego según QA_CRON
+npm run test:testing          # una corrida manual contra el nuevo entorno
+node scripts/schedule.js testing   # primera corrida inmediata y luego según QA_CRON
 ```
 
-El programador usa `*/30 * * * *` por defecto: 48 franjas al día. Actívalo después de una corrida manual y ejecútalo en un equipo o servicio que permanezca encendido. Newman comienza después de que el runner intenta despertar la API; los tiempos reportados **no incluyen** esa espera inicial.
+El programador usa `*/3 * * * *` por defecto: 480 corridas al día. La medición de los niveles de servicio se hace contra producción (`npm run watch`); no programes también este entorno, porque los dos servicios gratuitos de Render comparten las horas del mes. Actívalo después de una corrida manual y ejecútalo en un equipo o servicio que permanezca encendido. Newman comienza después de que el runner intenta despertar la API; los tiempos reportados **no incluyen** esa espera inicial, pero la espera se registra aparte como `calentamiento`.
 
 ### Evidencia verificada en Render testing
 

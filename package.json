@@ -1,15 +1,16 @@
 {
   "name": "rpg-life-api-test",
-  "version": "1.0.0",
-  "description": "Pruebas automatizadas de la API de Life-RPG con Newman. Guarda los resultados en MongoDB.",
+  "version": "2.0.0",
+  "description": "Monitoreo activo de la API de Life-RPG en producción: Postman + Newman cada 3 minutos, log en MongoDB (liferpg_qa).",
   "private": true,
   "scripts": {
     "setup:db": "node scripts/setup-db.js",
-    "test": "node scripts/run.js",
+    "setup:qa": "node scripts/setup-qa.js production",
+    "test": "node scripts/run.js production",
     "test:local": "node scripts/run.js local",
-    "test:render": "node scripts/run.js render",
-    "watch": "node scripts/schedule.js",
-    "watch:render": "node scripts/schedule.js render"
+    "test:testing": "node scripts/run.js testing",
+    "hallazgos": "node scripts/run.js production hallazgos",
+    "watch": "node scripts/schedule.js production"
   },
   "dependencies": {
     "dotenv": "^16.6.1",
