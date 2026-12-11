@@ -68,7 +68,10 @@ async function appDb() {
 
 async function leerBitacora({ quien, traza, limite }) {
   const filtro = {};
-  if (quien) filtro.userEmail = { $regex: quien.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+  if (quien) {
+    const rx = { $regex: quien.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+    filtro.$or = [{ userEmail: rx }, { userId: rx }]; // por correo o por id de usuario
+  }
   if (traza) filtro.traceId = { $regex: '^' + traza.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') };
   const d = await appDb();
   const filas = await d.collection('request_logs').find(filtro, {

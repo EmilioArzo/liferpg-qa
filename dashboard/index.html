@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="/chart.js"></script>
 <style>
+  .uid { display: block; font-size: 11px; color: #6b7280; }
   :root {
     --tinta:#1e1b4b; --fondo:#eef0f8; --tarjeta:#ffffff; --linea:#dfe2ef; --suave:#5b6078;
     --ok:#0e9f6e; --okf:#e3f6ee; --alerta:#d98e04; --alertaf:#fdf2dc; --mal:#d93a3a; --malf:#fde8e8; --acento:#6d5bd0;
@@ -110,7 +111,7 @@
     <h2>Bitácora de la app</h2>
     <p class="ayuda">Lo que registra el backend en cada petición real (colección request_logs): cuándo, quién, en qué módulo, qué hizo y con qué resultado. Busca a un usuario por su correo o una prueba por su traza.</p>
     <div class="filtros">
-      <input id="fQuien" placeholder="Quién (ej. oz o outlook.com)" aria-label="Filtrar por quién">
+      <input id="fQuien" placeholder="Quién (correo o id)" aria-label="Filtrar por quién">
       <input id="fTraza" placeholder="Traza (ej. 20261211T0300-ab12)" aria-label="Filtrar por traza">
       <button id="fBuscar" type="button">Buscar</button>
       <span class="ayuda" id="fBase" style="margin:0"></span>
@@ -281,7 +282,7 @@ async function cargarBitacora() {
     $('tBitacora').innerHTML = d.filas.length
       ? '<tr><th>Cuándo</th><th>Quién</th><th>Módulo</th><th>Qué</th><th>Resultado</th><th class="n">ms</th><th>Traza</th></tr>' +
         d.filas.map((f) => `<tr><td>${new Date(f.createdAt).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'medium' })}</td>
-          <td>${esc(f.userEmail || 'anónimo')}</td><td>${esc(f.module)}</td><td>${esc(f.action)}</td>
+          <td>${f.userId || f.userEmail ? esc(f.userEmail || 'usuario') + (f.userId ? `<span class="uid">id …${esc(f.userId.slice(-6))}</span>` : '') : 'anónimo'}</td><td>${esc(f.module)}</td><td>${esc(f.action)}</td>
           <td><span class="res ${esc(f.result)}">${f.statusCode} ${esc(f.result)}</span></td><td class="n">${f.durationMs}</td><td><code>${esc(f.traceId)}</code></td></tr>`).join('')
       : '<tr><td class="vacio">Sin registros con ese filtro.</td></tr>';
   } catch (e) {

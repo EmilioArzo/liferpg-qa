@@ -288,7 +288,7 @@ async function main() {
         herramienta: `newman ${require('newman/package.json').version}`,
       },
       usuarioQA: {
-        email: lib.maskEmail(process.env.QA_FIREBASE_EMAIL) || null,
+        email: process.env.QA_FIREBASE_EMAIL || null, // cuenta de pruebas: se identifica completa; nunca el token ni la contraseña
         uid: token ? lib.shortUidFromToken(token) : null,
         modo: token ? 'firebase' : 'x-user-id (local)',
       },

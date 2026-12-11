@@ -99,7 +99,7 @@ Meterlos todos sería "hacerse la vida difícil" y subir el alcance sin necesida
 
 | Pregunta | Campo |
 |---|---|
-| ¿Quién? | `ejecutor` (cron o manual, equipo, herramienta) y `usuarioQA` (correo enmascarado; nunca el token) |
+| ¿Quién? | `ejecutor` (cron o manual, equipo, herramienta) y `usuarioQA` (correo de la cuenta de pruebas; nunca el token ni la contraseña) |
 | ¿Qué? | `accion`, `metodo`, `ruta`, `codigo`, `passed`, `failures` |
 | ¿Cuándo? | `timestamp` |
 | ¿Cómo? | `tiempoMs`, `fase` (normal o calentamiento), `version`, `entorno` |

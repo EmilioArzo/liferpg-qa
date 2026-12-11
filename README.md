@@ -86,7 +86,7 @@ Base **`liferpg_qa`** en MongoDB Atlas. El runner **solo inserta**: nunca actual
 
 | Pregunta | Campos de `test_results` |
 |---|---|
-| ¿Quién? | `ejecutor` (`cron` o `manual`, equipo, herramienta) y `usuarioQA` (correo enmascarado, últimos 6 del uid; **nunca el token**) |
+| ¿Quién? | `ejecutor` (`cron` o `manual`, equipo, herramienta) y `usuarioQA` (correo de la cuenta de pruebas y últimos 6 del uid; **nunca el token ni la contraseña**) |
 | ¿Qué? | `accion`, `metodo`, `ruta`, `codigo`, `passed`, `failures` |
 | ¿Cuándo? | `timestamp` (hora real de la petición, UTC) |
 | ¿Cómo? | `tiempoMs`, `aserciones`, `fase` (`normal` o `calentamiento`), `version`, `entorno` |
