@@ -127,6 +127,8 @@ Lee `liferpg_qa` (solo corridas `esquema: 2`, `tipo: monitoreo`, producción) y 
 - **Presupuesto de errores:** 100 % − SLO de disponibilidad sobre los minutos medidos; muestra lo consumido y lo que queda.
 - **Tendencia por hora:** porcentaje de éxito, y tiempo promedio y p95 contra el umbral de 3 s.
 - **Por módulo** y **últimas fallas**, con su `traceId` para buscarlas en el log.
+- **SLI por transacción:** cada funcionalidad probada (por ejemplo "Marcar el hábito QA") con su propio SLO (éxito ≥ 99 % y p95 < 3 s). Responde la observación del profe de no quedarse en SLI genéricos.
+- **Bitácora de la app:** lo que registra el **backend** en cada petición real (colección `request_logs` de la base de la app): cuándo, quién, módulo, qué y resultado, con su traza. Se filtra por quién o por traza; con la traza de una prueba (`corrida-NN`) se ve la misma petición del lado del servidor. La base se detecta sola; si no, define `QA_APP_DB_NAME` en `.env`.
 - **Niveles de servicio acordados:** fórmula, significado y campo del log de donde sale cada SLI.
 
 Se refresca solo cada minuto. Chart.js se sirve desde `node_modules`, así que no depende de internet para dibujar.

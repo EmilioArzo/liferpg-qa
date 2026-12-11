@@ -104,6 +104,16 @@ function calcular(runs, results) {
     };
   });
 
+  // SLI por transacción: cada funcionalidad probada con su propio SLO (no solo SLI generales)
+  const transacciones = [...new Set(results.filter((r) => r.capa === 'funcional').map((r) => `${r.modulo}|${r.accion}`))].map((k) => {
+    const [modulo, accion] = k.split('|');
+    const rs = results.filter((r) => r.modulo === modulo && r.accion === accion);
+    const t = rs.filter((r) => r.fase !== 'calentamiento' && r.tiempoMs != null).map((r) => r.tiempoMs);
+    const exito = r2(pct(rs.filter((r) => r.passed).length, rs.length));
+    const p95 = percentil(t, 95);
+    return { modulo, accion, muestras: rs.length, exito, p95Ms: p95, cumple: exito != null && exito >= 99 && (p95 == null || p95 < UMBRAL_MS) };
+  }).sort((a, b) => a.modulo.localeCompare(b.modulo));
+
   const ultimasFallas = results
     .filter((r) => !r.passed)
     .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
@@ -129,6 +139,7 @@ function calcular(runs, results) {
     presupuesto,
     modulos,
     tendencia,
+    transacciones,
     ultimasFallas,
   };
 }

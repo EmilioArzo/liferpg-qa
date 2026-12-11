@@ -39,12 +39,48 @@ async function leer(horas) {
   return { ...calcular(runs, results), entorno: ENTORNO, horas, generado: new Date() };
 }
 
+// Bitácora de la app (colección request_logs de la base del backend): quién, qué, módulo y resultado
+let appDbName = process.env.QA_APP_DB_NAME || null;
+async function appDb() {
+  const d = await db();
+  if (!appDbName) {
+    const { databases } = await client.db().admin().listDatabases({ nameOnly: true });
+    for (const { name } of databases) {
+      if (['admin', 'local', 'config', d.databaseName].includes(name)) continue;
+      const cols = await client.db(name).listCollections({ name: 'request_logs' }, { nameOnly: true }).toArray();
+      if (cols.length) { appDbName = name; break; }
+    }
+    if (!appDbName) throw new Error('No encontré la colección request_logs; define QA_APP_DB_NAME en .env');
+  }
+  return client.db(appDbName);
+}
+
+async function leerBitacora({ quien, traza, limite }) {
+  const filtro = {};
+  if (quien) filtro.userEmail = { $regex: quien.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+  if (traza) filtro.traceId = { $regex: '^' + traza.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') };
+  const d = await appDb();
+  const filas = await d.collection('request_logs').find(filtro, {
+    projection: { createdAt: 1, userEmail: 1, userId: 1, module: 1, action: 1, statusCode: 1, result: 1, durationMs: 1, traceId: 1 },
+  }).sort({ createdAt: -1 }).limit(limite).toArray();
+  return { base: appDbName, filas };
+}
+
 http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
   try {
     if (url.pathname === '/api/sli') {
       const horas = Math.min(Math.max(Number(url.searchParams.get('horas')) || 24, 1), 24 * 90);
       const data = await leer(horas);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(data));
+    }
+    if (url.pathname === '/api/bitacora') {
+      const data = await leerBitacora({
+        quien: url.searchParams.get('quien') || '',
+        traza: url.searchParams.get('traza') || '',
+        limite: Math.min(Number(url.searchParams.get('limite')) || 50, 500),
+      });
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify(data));
     }

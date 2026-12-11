@@ -67,6 +67,13 @@
   .vacio { color:var(--ok); font-weight:500; padding:10px 0; }
   .error { display:none; background:var(--malf); color:var(--mal); padding:12px 16px; border-radius:10px; margin-bottom:12px; }
   details summary { cursor:pointer; font-weight:600; font-size:17px; }
+  .filtros { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:6px 0 10px; }
+  .filtros input { font:inherit; font-size:14px; padding:7px 10px; border:1px solid var(--linea); border-radius:8px; min-width:220px; }
+  .filtros button { font:inherit; font-size:14px; padding:7px 14px; border:0; border-radius:8px; background:var(--tinta); color:#fff; cursor:pointer; }
+  .filtros input:focus-visible, .filtros button:focus-visible { outline:2px solid var(--acento); outline-offset:2px; }
+  .res { font-size:12px; font-weight:600; padding:2px 8px; border-radius:20px; }
+  .res.OK { background:var(--okf); color:var(--ok); } .res.RECHAZADA { background:var(--alertaf); color:var(--alerta); } .res.ERROR { background:var(--malf); color:var(--mal); }
+  .scroll { max-height:420px; overflow:auto; }
   @media (prefers-reduced-motion: reduce) { .barra > div { transition:none; } }
 </style>
 </head>
@@ -99,6 +106,18 @@
     <div class="cifra" id="vidaCifra"></div>
   </section>
 
+  <section class="panel" style="margin-top:16px" id="bitacora">
+    <h2>Bitácora de la app</h2>
+    <p class="ayuda">Lo que registra el backend en cada petición real (colección request_logs): cuándo, quién, en qué módulo, qué hizo y con qué resultado. Busca a un usuario por su correo o una prueba por su traza.</p>
+    <div class="filtros">
+      <input id="fQuien" placeholder="Quién (ej. oz o outlook.com)" aria-label="Filtrar por quién">
+      <input id="fTraza" placeholder="Traza (ej. 20261211T0300-ab12)" aria-label="Filtrar por traza">
+      <button id="fBuscar" type="button">Buscar</button>
+      <span class="ayuda" id="fBase" style="margin:0"></span>
+    </div>
+    <div class="scroll"><table id="tBitacora"></table></div>
+  </section>
+
   <div class="fila">
     <section class="panel">
       <h2>Peticiones por hora</h2>
@@ -124,6 +143,12 @@
       <table id="tModulos"></table>
     </section>
   </div>
+
+  <section class="panel" style="margin-top:16px">
+    <h2>SLI por transacción</h2>
+    <p class="ayuda">Cada funcionalidad probada con su propio nivel de servicio: éxito ≥ 99 % y p95 menor a 3 s. Fuente: test_results, agrupado por módulo y acción.</p>
+    <div class="scroll"><table id="tTransacciones"></table></div>
+  </section>
 
   <section class="panel" style="margin-top:16px">
     <h2>Últimas fallas</h2>
@@ -232,6 +257,10 @@ function pintar(d) {
       <td class="n"><span class="sello ${m.exito >= 99 ? 'ok' : 'mal'}" style="padding:2px 8px;border-radius:20px;font-size:12px;font-weight:600">${m.exito?.toFixed(2) ?? '—'} %</span></td>
       <td class="n">${m.promedioMs ?? '—'} ms</td><td class="n">${m.p95Ms ?? '—'} ms</td></tr>`).join('');
 
+  $('tTransacciones').innerHTML = '<tr><th>Módulo</th><th>Transacción</th><th class="n">Muestras</th><th class="n">Éxito</th><th class="n">p95</th><th>Nivel de servicio</th></tr>' +
+    (d.transacciones || []).map((t) => `<tr><td>${esc(t.modulo)}</td><td>${esc(t.accion)}</td><td class="n">${t.muestras}</td><td class="n">${t.exito?.toFixed(2) ?? '—'} %</td><td class="n">${t.p95Ms ?? '—'} ms</td>
+      <td><span class="sello ${t.cumple ? 'ok' : 'mal'}" style="padding:2px 8px;border-radius:20px;font-size:12px;font-weight:600">${t.cumple ? 'Cumple' : 'No cumple'}</span></td></tr>`).join('');
+
   $('tFallas').innerHTML = d.ultimasFallas.length
     ? '<tr><th>Cuándo</th><th>Módulo</th><th>Acción</th><th class="n">Código</th><th>Traza</th><th>Qué pasó</th></tr>' +
       d.ultimasFallas.map((f) => `<tr><td>${fecha(f.timestamp)}</td><td>${esc(f.modulo)}</td><td>${esc(f.accion)}</td><td class="n">${f.codigo ?? '—'}</td><td><code>${esc(f.traceId)}</code></td><td>${esc(f.detalle)}</td></tr>`).join('')
@@ -241,6 +270,27 @@ function pintar(d) {
     d.slis.map((s) => `<tr><td><b>${esc(s.nombre)}</b></td><td>${metaTexto(s).replace('SLO ', '')}</td><td><code>${esc(s.formula)}</code></td><td>${esc(s.detalle)}</td><td><code>${esc(s.fuente)}</code></td></tr>`).join('') +
     '<tr><td colspan="5" style="color:var(--suave);font-size:13px">Medición: monitoreo activo cada 3 min con Postman y Newman contra producción, usando el usuario QA. Exclusiones: el calentamiento de Render (plan gratuito) y los minutos en que el equipo que corre las pruebas estuvo apagado.</td></tr>';
 }
+
+async function cargarBitacora() {
+  const q = new URLSearchParams({ quien: $('fQuien').value.trim(), traza: $('fTraza').value.trim(), limite: 100 });
+  try {
+    const r = await fetch('/api/bitacora?' + q);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+    $('fBase').textContent = 'Base: ' + d.base + ' · colección request_logs · ' + d.filas.length + ' registros';
+    $('tBitacora').innerHTML = d.filas.length
+      ? '<tr><th>Cuándo</th><th>Quién</th><th>Módulo</th><th>Qué</th><th>Resultado</th><th class="n">ms</th><th>Traza</th></tr>' +
+        d.filas.map((f) => `<tr><td>${new Date(f.createdAt).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'medium' })}</td>
+          <td>${esc(f.userEmail || 'anónimo')}</td><td>${esc(f.module)}</td><td>${esc(f.action)}</td>
+          <td><span class="res ${esc(f.result)}">${f.statusCode} ${esc(f.result)}</span></td><td class="n">${f.durationMs}</td><td><code>${esc(f.traceId)}</code></td></tr>`).join('')
+      : '<tr><td class="vacio">Sin registros con ese filtro.</td></tr>';
+  } catch (e) {
+    $('fBase').textContent = '';
+    $('tBitacora').innerHTML = `<tr><td>No se pudo leer la bitácora: ${esc(e.message)}</td></tr>`;
+  }
+}
+$('fBuscar').addEventListener('click', cargarBitacora);
+['fQuien', 'fTraza'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') cargarBitacora(); }));
 
 async function cargar() {
   try {
@@ -261,7 +311,8 @@ document.querySelectorAll('.periodo button').forEach((b) => b.addEventListener('
   cargar();
 }));
 cargar();
-setInterval(cargar, 60_000);
+cargarBitacora();
+setInterval(() => { cargar(); cargarBitacora(); }, 60_000);
 </script>
 </body>
 </html>
