@@ -41,16 +41,27 @@ async function leer(horas) {
 
 // Bitácora de la app (colección request_logs de la base del backend): quién, qué, módulo y resultado
 let appDbName = process.env.QA_APP_DB_NAME || null;
+let appDbVisto = 0;
+// Si hay varias bases con request_logs (producción, pruebas…), usa la que tiene el registro más reciente.
+// Se vuelve a revisar cada 5 min por si producción empieza a escribir después de abrir el dashboard.
 async function appDb() {
   const d = await db();
-  if (!appDbName) {
+  if (process.env.QA_APP_DB_NAME) return client.db(process.env.QA_APP_DB_NAME);
+  if (!appDbName || Date.now() - appDbVisto > 5 * 60 * 1000) {
     const { databases } = await client.db().admin().listDatabases({ nameOnly: true });
+    let mejor = null;
     for (const { name } of databases) {
       if (['admin', 'local', 'config', d.databaseName].includes(name)) continue;
       const cols = await client.db(name).listCollections({ name: 'request_logs' }, { nameOnly: true }).toArray();
-      if (cols.length) { appDbName = name; break; }
+      if (!cols.length) continue;
+      const [ultimo] = await client.db(name).collection('request_logs')
+        .find({}, { projection: { createdAt: 1 } }).sort({ createdAt: -1 }).limit(1).toArray();
+      const t = ultimo?.createdAt ? new Date(ultimo.createdAt).getTime() : 0;
+      if (!mejor || t > mejor.t) mejor = { name, t };
     }
-    if (!appDbName) throw new Error('No encontré la colección request_logs; define QA_APP_DB_NAME en .env');
+    if (!mejor) throw new Error('No encontré la colección request_logs; define QA_APP_DB_NAME en .env');
+    appDbName = mejor.name;
+    appDbVisto = Date.now();
   }
   return client.db(appDbName);
 }
